@@ -3337,12 +3337,6 @@ static ZEND_COLD int igbinary_unserialize_object_ser(struct igbinary_unserialize
 	int ret;
 	php_unserialize_data_t var_hash;
 
-	if (ce->unserialize == NULL) {
-		/* Should be impossible. */
-		zend_error(E_WARNING, "Class %s has no unserializer", ZSTR_VAL(ce->name));
-		return 1;
-	}
-
 	if (IGBINARY_IS_NOT_UNSERIALIZABLE(ce)) {
 		zend_throw_exception_ex(NULL, 0, "Unserialization of '%s' is not allowed", ZSTR_VAL(ce->name));
 		return 1;
@@ -3374,6 +3368,20 @@ static ZEND_COLD int igbinary_unserialize_object_ser(struct igbinary_unserialize
 	if (IGB_NEEDS_MORE_DATA(igsd, n)) {
 		zend_error(E_WARNING, "igbinary_unserialize_object_ser: end-of-data");
 		return 1;
+	}
+
+	if (ce->unserialize == NULL) {
+		zend_error(E_WARNING, "Class %s has no unserializer", ZSTR_VAL(ce->name));
+		if (ce != PHP_IC_ENTRY) {
+			/* Like unserialize() in php 8.6, don't create an instance of an existing class without its data. */
+			return 1;
+		}
+		/* The class is missing or not allowed. Like unserialize(), create the incomplete object without the serialized data and continue. */
+		if (UNEXPECTED(object_init_ex(z, ce) != SUCCESS)) {
+			return 1;
+		}
+		igsd->buffer_ptr += n;
+		return 0;
 	}
 
 	PHP_VAR_UNSERIALIZE_INIT(var_hash);

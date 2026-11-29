@@ -55,6 +55,7 @@ cscope.out
 tests/*.out
 tests/*.php
 tests/*.mem
+tests/*.mem.core*
 tests/*.diff
 tests/*.log
 tests/*.exp
