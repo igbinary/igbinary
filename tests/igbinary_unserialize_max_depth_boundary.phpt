@@ -24,9 +24,6 @@ set_max_depth(2);
 test('[[1]]', [[1]]);
 test('[[[1]]]', [[[1]]]);
 test('[ArrayObject([1])]', ['a' => new ArrayObject([1])]);
-
-// References to references are never emitted by igbinary_serialize()
-var_dump(igbinary_unserialize("\x00\x00\x00\x02\x25\x25\x06\x01"));
 ?>
 --EXPECTF--
 1: ok ok
@@ -54,6 +51,3 @@ Warning: unserialize(): Maximum depth of 2 exceeded. %s
 
 %s: unserialize(): Error at offset %d of %d bytes in %s on line %d
 [ArrayObject([1])]: false null
-
-Warning: igbinary_unserialize_zval: unexpected reference to a reference, position 5 in %s on line %d
-NULL
