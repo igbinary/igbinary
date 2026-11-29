@@ -590,6 +590,8 @@ static inline int igsd_defer_wakeup(struct igbinary_unserialize_data *igsd, zend
 	RETURN_1_IF_NON_ZERO(igsd_ensure_defer_capacity(igsd));
 
 	struct deferred_call *c = &igsd->deferred[igsd->deferred_count++];
+	/* Hold a reference, an earlier __wakeup() or __unserialize() call can remove every other reference to this object. */
+	GC_ADDREF(object);
 	c->data.wakeup = object;
 #if PHP_VERSION_ID >= 70400
 	c->is_unserialize = 0;
@@ -604,6 +606,8 @@ static inline int igsd_defer_unserialize(struct igbinary_unserialize_data *igsd,
 
 	struct deferred_call *c = &igsd->deferred[igsd->deferred_count++];
 	struct deferred_unserialize_call* call = &c->data.unserialize;
+	/* Hold a reference to the object, see igsd_defer_wakeup() */
+	GC_ADDREF(object);
 	call->object = object;
 	ZEND_ASSERT(Z_TYPE(param) == IS_ARRAY);
 	call->param = param;
@@ -681,6 +685,8 @@ static int igbinary_finish_deferred_calls(struct igbinary_unserialize_data *igsd
 			}
 
 			zval_ptr_dtor(&unserialize_call->param);
+			/* Release the reference taken by igsd_defer_unserialize() */
+			OBJ_RELEASE(obj);
 		} else
 #endif
 		{
@@ -701,6 +707,8 @@ static int igbinary_finish_deferred_calls(struct igbinary_unserialize_data *igsd
 			} else {
 				GC_ADD_FLAGS(obj, IS_OBJ_DESTRUCTOR_CALLED);
 			}
+			/* Release the reference taken by igsd_defer_wakeup() */
+			OBJ_RELEASE(obj);
 		}
 	}
 	zval_ptr_dtor_str(&wakeup_name);
@@ -2422,7 +2430,7 @@ inline static void igbinary_unserialize_data_deinit(struct igbinary_unserialize_
 		struct deferred_call *calls = igsd->deferred;
 		if (!igsd->deferred_finished) {
 			/* Unserialization failed: don't call the destructor of objects whose __wakeup() or __unserialize() won't be called. */
-			/* Partially unserialized values are only released by the caller or by free_deferred_dtors() below, so the objects are still alive. */
+			/* Each entry holds a reference to its object, which is released after marking the object as destructed. */
 			uint32_t i;
 			uint32_t n = igsd->deferred_count;
 			for (i = 0; i < n; i++) {
@@ -2432,10 +2440,12 @@ inline static void igbinary_unserialize_data_deinit(struct igbinary_unserialize_
 					struct deferred_unserialize_call *unserialize_call = &call->data.unserialize;
 					GC_ADD_FLAGS(unserialize_call->object, IS_OBJ_DESTRUCTOR_CALLED);
 					zval_ptr_dtor(&unserialize_call->param);
+					OBJ_RELEASE(unserialize_call->object);
 					continue;
 				}
 #endif
 				GC_ADD_FLAGS(call->data.wakeup, IS_OBJ_DESTRUCTOR_CALLED);
+				OBJ_RELEASE(call->data.wakeup);
 			}
 		}
 		efree(calls);
