@@ -1132,7 +1132,12 @@ PS_SERIALIZER_DECODE_FUNC(igbinary) {
 	}
 
 	/* Validate that this is of the correct data type */
-	tmp_hash = HASH_OF(&z);
+	if (Z_TYPE(z) != IS_ARRAY) {
+		zval_ptr_dtor(&z);
+		return FAILURE;
+	}
+
+	tmp_hash = Z_ARRVAL(z);
 	if (tmp_hash == NULL) {
 		zval_ptr_dtor(&z);
 		return FAILURE;
@@ -1143,6 +1148,7 @@ PS_SERIALIZER_DECODE_FUNC(igbinary) {
 			/* ??? */
 			continue;
 		}
+
 		if (php_set_session_var(key, d, NULL)) { /* Added to session successfully */
 			/* Refcounted types such as arrays, objects, references need to have references incremented manually, so that zval_ptr_dtor doesn't clean up pointers they include. */
 			/* Non-refcounted types have the data copied. */
