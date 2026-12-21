@@ -400,7 +400,6 @@ zend_always_inline static int igbinary_unserialize_object(struct igbinary_unseri
 static int igbinary_unserialize_object_ser(struct igbinary_unserialize_data *igsd, enum igbinary_type t, zval *const z, zend_class_entry *ce);
 
 static int igbinary_unserialize_zval(struct igbinary_unserialize_data *igsd, zval *const z, int flags);
-static int igbinary_unserialize_zval_impl(struct igbinary_unserialize_data *igsd, enum igbinary_type t, zval *const z, int flags);
 /* }}} */
 /* {{{ arginfo */
 ZEND_BEGIN_ARG_INFO_EX(arginfo_igbinary_serialize, 0, 0, 1)
@@ -1580,7 +1579,7 @@ inline static int igbinary_serialize_chararray(struct igbinary_serialize_data *i
 }
 /* }}} */
 /* {{{ igbinary_serialize_scalar_or_zval */
-/** Serializes scalars without the recursion checks and dispatch overhead of igbinary_serialize_zval(). */
+/** Serializes scalar values without the recursion checks and dispatch overhead of igbinary_serialize_zval(). */
 static zend_always_inline int igbinary_serialize_scalar_or_zval(struct igbinary_serialize_data *igsd, zval *z) {
 	switch (Z_TYPE_P(z)) {
 		case IS_STRING:
@@ -2842,31 +2841,41 @@ inline static zend_string *igbinary_unserialize_chararray(struct igbinary_unseri
 	return zstr;
 }
 /* }}} */
-/* {{{ igbinary_unserialize_scalar_fast */
-/** Unserializes scalar values inline. Returns 1 on error, 0 on success, and -1 for non-scalar types. */
-static zend_always_inline int igbinary_unserialize_scalar_fast(struct igbinary_unserialize_data *igsd, enum igbinary_type t, zval *const z) {
+/* {{{ igbinary_unserialize_zval_fast */
+/** Unserializes common scalar values inline and falls back to igbinary_unserialize_zval() without consuming the type byte. */
+static zend_always_inline int igbinary_unserialize_zval_fast(struct igbinary_unserialize_data *igsd, zval *const z, int flags) {
+	enum igbinary_type t;
+
+	if (IGB_NEEDS_MORE_DATA(igsd, 1)) {
+		return igbinary_unserialize_zval(igsd, z, flags);
+	}
+
+	t = (enum igbinary_type)igsd->buffer_ptr[0];
 	switch (t) {
 		case igbinary_type_null:
+			igsd->buffer_ptr++;
 			ZVAL_NULL(z);
 			return 0;
 		case igbinary_type_bool_false:
+			igsd->buffer_ptr++;
 			ZVAL_FALSE(z);
 			return 0;
 		case igbinary_type_bool_true:
+			igsd->buffer_ptr++;
 			ZVAL_TRUE(z);
 			return 0;
 		case igbinary_type_long8p:
-			if (IGB_NEEDS_MORE_DATA(igsd, 1)) {
-				zend_error(E_WARNING, "igbinary_unserialize_long: end-of-data");
-				return 1;
+			if (UNEXPECTED(IGB_NEEDS_MORE_DATA(igsd, 2))) {
+				return igbinary_unserialize_zval(igsd, z, flags);
 			}
+			igsd->buffer_ptr++;
 			ZVAL_LONG(z, igbinary_unserialize8(igsd));
 			return 0;
 		case igbinary_type_long16p:
-			if (IGB_NEEDS_MORE_DATA(igsd, 2)) {
-				zend_error(E_WARNING, "igbinary_unserialize_long: end-of-data");
-				return 1;
+			if (UNEXPECTED(IGB_NEEDS_MORE_DATA(igsd, 3))) {
+				return igbinary_unserialize_zval(igsd, z, flags);
 			}
+			igsd->buffer_ptr++;
 			ZVAL_LONG(z, igbinary_unserialize16(igsd));
 			return 0;
 		case igbinary_type_long8n:
@@ -2877,6 +2886,7 @@ static zend_always_inline int igbinary_unserialize_scalar_fast(struct igbinary_u
 		case igbinary_type_long64n:
 		{
 			zend_long tmp_long;
+			igsd->buffer_ptr++;
 			if (UNEXPECTED(igbinary_unserialize_long(igsd, t, &tmp_long))) {
 				return 1;
 			}
@@ -2886,6 +2896,7 @@ static zend_always_inline int igbinary_unserialize_scalar_fast(struct igbinary_u
 		case igbinary_type_double:
 		{
 			double tmp_double;
+			igsd->buffer_ptr++;
 			if (UNEXPECTED(igbinary_unserialize_double(igsd, &tmp_double))) {
 				return 1;
 			}
@@ -2893,13 +2904,16 @@ static zend_always_inline int igbinary_unserialize_scalar_fast(struct igbinary_u
 			return 0;
 		}
 		case igbinary_type_string_empty:
+			igsd->buffer_ptr++;
 			ZVAL_EMPTY_STRING(z);
 			return 0;
 		case igbinary_type_string_id8:
 		case igbinary_type_string_id16:
 		case igbinary_type_string_id32:
 		{
-			zend_string *tmp_str = igbinary_unserialize_string(igsd, t);
+			zend_string *tmp_str;
+			igsd->buffer_ptr++;
+			tmp_str = igbinary_unserialize_string(igsd, t);
 			if (UNEXPECTED(tmp_str == NULL)) {
 				return 1;
 			}
@@ -2911,7 +2925,9 @@ static zend_always_inline int igbinary_unserialize_scalar_fast(struct igbinary_u
 		case igbinary_type_string32:
 		case igbinary_type_string64:
 		{
-			zend_string *tmp_str = igbinary_unserialize_chararray(igsd, t, 0);
+			zend_string *tmp_str;
+			igsd->buffer_ptr++;
+			tmp_str = igbinary_unserialize_chararray(igsd, t, 0);
 			if (UNEXPECTED(tmp_str == NULL)) {
 				return 1;
 			}
@@ -2919,24 +2935,8 @@ static zend_always_inline int igbinary_unserialize_scalar_fast(struct igbinary_u
 			return 0;
 		}
 		default:
-			return -1;
+			return igbinary_unserialize_zval(igsd, z, flags);
 	}
-}
-/* }}} */
-/* {{{ igbinary_unserialize_zval_fast */
-/** Reads the next type byte and unserializes scalar values without recursing into igbinary_unserialize_zval(). */
-static zend_always_inline int igbinary_unserialize_zval_fast(struct igbinary_unserialize_data *igsd, zval *const z, int flags) {
-	if (IGB_NEEDS_MORE_DATA(igsd, 1)) {
-		zend_error(E_WARNING, "igbinary_unserialize_zval: end-of-data");
-		return 1;
-	}
-
-	enum igbinary_type t = (enum igbinary_type)igbinary_unserialize8(igsd);
-	int scalar_result = igbinary_unserialize_scalar_fast(igsd, t, z);
-	if (EXPECTED(scalar_result != -1)) {
-		return scalar_result;
-	}
-	return igbinary_unserialize_zval_impl(igsd, t, z, flags);
 }
 /* }}} */
 /* {{{ igbinary_unserialize_enter_nested */
@@ -4032,9 +4032,23 @@ zend_always_inline static int igbinary_unserialize_ref(struct igbinary_unseriali
 	return 0;
 }
 /* }}} */
-/* {{{ igbinary_unserialize_zval_impl */
-/** Unserialize non-scalar zvals. Scalar values are dispatched inline by igbinary_unserialize_zval_fast(). */
-static int igbinary_unserialize_zval_impl(struct igbinary_unserialize_data *igsd, enum igbinary_type t, zval *const z, int flags) {
+/* {{{ igbinary_unserialize_zval */
+/** Unserialize a zval of any serializable type (zval is PHP's internal representation of a value).
+ *  The unserialize_max_depth ini setting is enforced when entering arrays and objects, like unserialize() does. */
+static int igbinary_unserialize_zval(struct igbinary_unserialize_data *igsd, zval *const z, int flags) {
+	enum igbinary_type t;
+
+	zend_long tmp_long;
+	double tmp_double;
+	zend_string *tmp_str;
+
+	if (IGB_NEEDS_MORE_DATA(igsd, 1)) {
+		zend_error(E_WARNING, "igbinary_unserialize_zval: end-of-data");
+		return 1;
+	}
+
+	t = (enum igbinary_type)igbinary_unserialize8(igsd);
+
 	switch (t) {
 		case igbinary_type_ref:
 			/* igbinary_serialize() never emits a reference to a reference: rejecting it keeps the recursion bounded by the depth of arrays and objects */
@@ -4115,19 +4129,78 @@ static int igbinary_unserialize_zval_impl(struct igbinary_unserialize_data *igsd
 				return 1;
 			}
 			break;
+		case igbinary_type_string_empty:
+			ZVAL_EMPTY_STRING(z);
+			break;
+		case igbinary_type_string_id8:
+		case igbinary_type_string_id16:
+		case igbinary_type_string_id32:
+			tmp_str = igbinary_unserialize_string(igsd, t);
+			if (UNEXPECTED(tmp_str == NULL)) {
+				return 1;
+			}
+			ZVAL_STR(z, tmp_str);
+			break;
+		case igbinary_type_string8:
+		case igbinary_type_string16:
+		case igbinary_type_string32:
+		case igbinary_type_string64:
+			tmp_str = igbinary_unserialize_chararray(igsd, t, 0);
+			if (UNEXPECTED(tmp_str == NULL)) {
+				return 1;
+			}
+			ZVAL_STR(z, tmp_str);
+			break;
+		case igbinary_type_long8p:
+			/* Manually inline igbinary_unserialize_long() for values from 0 to 255, because they're the most common among integers in many applications. */
+			if (IGB_NEEDS_MORE_DATA(igsd, 1)) {
+				zend_error(E_WARNING, "igbinary_unserialize_long: end-of-data");
+				return 1;
+			}
+
+			ZVAL_LONG(z, igbinary_unserialize8(igsd));
+			break;
+		case igbinary_type_long16p:
+			/* Manually inline igbinary_unserialize_long() for values from 0 to 255, because they're the most common among integers in many applications. */
+			if (IGB_NEEDS_MORE_DATA(igsd, 2)) {
+				zend_error(E_WARNING, "igbinary_unserialize_long: end-of-data");
+				return 1;
+			}
+
+			ZVAL_LONG(z, igbinary_unserialize16(igsd));
+			break;
+		case igbinary_type_long8n:
+		case igbinary_type_long16n:
+		case igbinary_type_long32p:
+		case igbinary_type_long32n:
+		case igbinary_type_long64p:
+		case igbinary_type_long64n:
+			if (UNEXPECTED(igbinary_unserialize_long(igsd, t, &tmp_long))) {
+				return 1;
+			}
+			ZVAL_LONG(z, tmp_long);
+			break;
+		case igbinary_type_null:
+			ZVAL_NULL(z);
+			break;
+		case igbinary_type_bool_false:
+			ZVAL_BOOL(z, 0);
+			break;
+		case igbinary_type_bool_true:
+			ZVAL_BOOL(z, 1);
+			break;
+		case igbinary_type_double:
+			if (UNEXPECTED(igbinary_unserialize_double(igsd, &tmp_double))) {
+				return 1;
+			}
+			ZVAL_DOUBLE(z, tmp_double);
+			break;
 		default:
 			zend_error(E_WARNING, "igbinary_unserialize_zval: unknown type '%02x', position %zu", t, (size_t)IGB_BUFFER_OFFSET(igsd));
 			return 1;
 	}
 
 	return 0;
-}
-/* }}} */
-/* {{{ igbinary_unserialize_zval */
-/** Unserialize a zval of any serializable type (zval is PHP's internal representation of a value).
- *  The unserialize_max_depth ini setting is enforced when entering arrays and objects, like unserialize() does. */
-static int igbinary_unserialize_zval(struct igbinary_unserialize_data *igsd, zval *const z, int flags) {
-	return igbinary_unserialize_zval_fast(igsd, z, flags);
 }
 /* }}} */
 
