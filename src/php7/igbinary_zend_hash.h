@@ -39,7 +39,7 @@ static zend_always_inline zval *igbinary_zend_hash_index_add_or_find(HashTable *
 	return zend_hash_index_lookup(ht, key);
 }
 /* }}} */
-#elif PHP_VERSION_ID < 70200 || PHP_VERSION_ID >= 80100 || IGBINARY_FORCE_REFERENCE_HASH_TABLE_FUNCTIONS
+#elif PHP_VERSION_ID < 70200 || IGBINARY_FORCE_REFERENCE_HASH_TABLE_FUNCTIONS
 /* {{{ igbinary_zend_hash_add_or_find(HashTable *ht, zend_string *key) unoptimized reference implementation. */
 /* This will either return the pointer to the existing value, or add a brand new entry to the hash table with a PHP IS_NULL value. */
 static zend_always_inline zval *igbinary_zend_hash_add_or_find(HashTable *ht, zend_string *key) {
