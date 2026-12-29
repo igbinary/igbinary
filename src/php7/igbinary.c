@@ -875,7 +875,13 @@ static int igbinary_unserialize_with_options(const uint8_t *buf, size_t buf_len,
 	int ret = 0;
 
 	ZVAL_NULL(z);
-	if (UNEXPECTED(igbinary_unserialize_data_init(&igsd) != 0)) {
+	/* After the four-byte version, these top-level types never register
+	 * references or strings. Keep the usual header and payload validation. */
+	const uint8_t type = buf_len > 4 ? buf[4] : igbinary_type_null;
+	if (type == igbinary_type_null || (type >= igbinary_type_bool_false && type <= igbinary_type_string_empty)
+			|| type == igbinary_type_long64p || type == igbinary_type_long64n) {
+		memset(&igsd, 0, sizeof(igsd));
+	} else if (UNEXPECTED(igbinary_unserialize_data_init(&igsd) != 0)) {
 		return 1;
 	}
 	igsd.allowed_classes = allowed_classes;
