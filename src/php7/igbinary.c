@@ -1036,6 +1036,16 @@ PHP_FUNCTION(igbinary_unserialize) {
 	}
 }
 /* }}} */
+static zend_always_inline bool igbinary_serialize_check_stack_limit(void);
+
+static inline void igbinary_write_string32_header(uint8_t *append_buffer, uint32_t len) {
+	append_buffer[0] = igbinary_type_string32;
+	append_buffer[1] = (uint8_t)(len >> 24 & 0xff);
+	append_buffer[2] = (uint8_t)(len >> 16 & 0xff);
+	append_buffer[3] = (uint8_t)(len >> 8 & 0xff);
+	append_buffer[4] = (uint8_t)(len & 0xff);
+}
+
 /* {{{ proto mixed igbinary_serialize(string value) */
 /**
  * @see igbinary.php for more detailed API documentation.
@@ -1047,6 +1057,23 @@ PHP_FUNCTION(igbinary_serialize) {
 
 	if (zend_parse_parameters(ZEND_NUM_ARGS(), "z", &z) == FAILURE) {
 		RETURN_NULL();
+	}
+
+	/* A standalone string32 has a four-byte version and a five-byte string header. */
+	if (Z_TYPE_P(z) == IS_STRING && Z_STRLEN_P(z) > 0xffff && Z_STRLEN_P(z) <= UINT32_MAX) {
+		if (UNEXPECTED(igbinary_serialize_check_stack_limit())) {
+			RETURN_NULL();
+		}
+		size_t len = Z_STRLEN_P(z);
+		zend_string *out = zend_string_safe_alloc(1, len, 9, 0);
+		struct igbinary_serialize_data igsd;
+		igsd.buffer = (uint8_t *)ZSTR_VAL(out);
+		igsd.buffer_size = 0;
+		igsd.buffer_capacity = ZSTR_LEN(out);
+		igbinary_serialize_header(&igsd);
+		igbinary_write_string32_header(igsd.buffer + 4, (uint32_t)len);
+		memcpy(igsd.buffer + 9, Z_STRVAL_P(z), len + 1);
+		RETURN_STR(out);
 	}
 
 	if (igbinary_serialize(&string, &string_len, z) != 0) {
@@ -1564,11 +1591,7 @@ inline static int igbinary_serialize_chararray(struct igbinary_serialize_data *i
 #endif
 		RETURN_1_IF_NON_ZERO(igbinary_serialize_resize(igsd, len + 5));
 		append_buffer = &igsd->buffer[igsd->buffer_size];
-		append_buffer[0] = igbinary_type_string32;
-		append_buffer[1] = (uint8_t)(len >> 24 & 0xff);
-		append_buffer[2] = (uint8_t)(len >> 16 & 0xff);
-		append_buffer[3] = (uint8_t)(len >> 8 & 0xff);
-		append_buffer[4] = (uint8_t)(len & 0xff);
+		igbinary_write_string32_header(append_buffer, (uint32_t)len);
 		offset = 5;
 	}
 
