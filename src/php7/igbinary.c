@@ -808,7 +808,11 @@ IGBINARY_API int igbinary_serialize_ex(uint8_t **ret, size_t *ret_len, zval *z, 
 	}
 	ZVAL_DEREF(z);
 
-	if (UNEXPECTED(igbinary_serialize_data_init(&igsd, Z_TYPE_P(z) != IS_OBJECT && Z_TYPE_P(z) != IS_ARRAY))) {
+	/* A top-level empty array has no strings or references to track. */
+	const bool scalar = Z_TYPE_P(z) == IS_ARRAY
+		? zend_hash_num_elements(Z_ARRVAL_P(z)) == 0
+		: Z_TYPE_P(z) != IS_OBJECT;
+	if (UNEXPECTED(igbinary_serialize_data_init(&igsd, scalar))) {
 		zend_error(E_WARNING, "igbinary_serialize: cannot init igsd");
 		return 1;
 	}
@@ -2356,8 +2360,8 @@ static int igbinary_serialize_zval(struct igbinary_serialize_data *igsd, zval *z
 				return r == IGBINARY_SERIALIZED_AS_NULL ? 0 : r;
 			}
 		case IS_ARRAY:
-			/* if is_ref, then php5 would have called igbinary_serialize_array_ref */
-			return igbinary_serialize_array(igsd, z, false, false, true);
+			/* Nested arrays always need their normal reference IDs, even when empty. */
+			return igbinary_serialize_array(igsd, z, false, false, !igsd->scalar);
 		case IS_STRING:
 			return igbinary_serialize_string(igsd, Z_STR_P(z));
 		case IS_LONG:
